@@ -4,6 +4,7 @@ import cors from "cors";
 import connectDB from "./config/db.js";
 import authRouter from "./routes/authRoutes.js";
 import socialAuthRouter from "./routes/socialAuthRoutes.js";
+import accountRouter from "./routes/accountRoutes.js";
 
 const app = express();
 
@@ -22,12 +23,20 @@ app.get('/', (_req: Request, res: Response) => {
 
 app.use("/api/auth", authRouter)
 app.use("/api/oauth", socialAuthRouter)
+app.use("/api/accounts", accountRouter)
 
 // Global Error Handler
-app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     void next;
     console.error(err);
-    res.status(500).send(err?.response?.data?.message || err?.message)
+    const error = err as { response?: { data?: { message?: unknown } }; message?: unknown };
+    const responseMessage = error.response?.data?.message;
+    const message = typeof responseMessage === 'string'
+        ? responseMessage
+        : typeof error.message === 'string'
+            ? error.message
+            : 'Internal Server Error';
+    res.status(500).send(message)
 })
 
 app.listen(port, () => {

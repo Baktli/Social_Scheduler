@@ -11,6 +11,7 @@
   "keywords": [],
   "type": "module",
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "@zernio/node": "^0.2.2000",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
