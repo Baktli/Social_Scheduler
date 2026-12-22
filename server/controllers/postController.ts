@@ -2,6 +2,9 @@ import { Response } from "express";
 import { AuthRequest } from "../middlewares/authMiddleware.js";
 import { GoogleGenAI } from "@google/genai";
 import axios from "axios";
+import { cloudinary } from "../config/cloudinary.js";
+import { Generation } from "../models/Generation.js";
+import { Post } from "../models/Post.js";
 
 
 // Helper to poll Leonardo.ai
@@ -9,9 +12,11 @@ const pollLeonardoJob = async (generationId: string, apiKey: string): Promise<st
     const maxRetries = 20;
     const delay = 5000;
 
-    for(let i; i < maxRetries; i++){
+    for(let i = 0; i < maxRetries; i++){
         try {
-            const response = await axios.get(`https://cloud.leonardo.ai/api/rest/v2/generations/${generationId}`, {headers: {accept: "application/json",authorization: `Bearer ${apiKey}`}})
+            const response = await axios.get(`https://cloud.leonardo.ai/api/rest/v2/generations/${generationId}`, {headers: 
+             {accept: "application/json",authorization: `Bearer ${apiKey}`
+            }})
 
             const generation = response.data.generations_by_pk;
             if(generation.status === "COMPLETE"){
@@ -23,10 +28,14 @@ const pollLeonardoJob = async (generationId: string, apiKey: string): Promise<st
             if(generation.status === "FAILED") {
              throw new Error ("Leonardo.ai generation failed.")
             }
-        } catch (err: any) {
-            console.error("Polling error:", err?.response?.data || err.message );
+        } catch (err: unknown) {
+            const error = err as { response?: { data?: unknown }; message?: string };
+            console.error("Polling error:", error.response?.data || error.message);
         }
+
+        await new Promise((resolve)=> setTimeout(resolve, delay));
     }
+    throw new Error("Leonardo.ai generation timed out.") 
 }
 
 // Generate post
@@ -62,7 +71,7 @@ export const generatePost = async (req: AuthRequest, res: Response): Promise<voi
             const data = jsonMatch ? JSON.parse(jsonMatch[0]) : {content: rawText, imagePrompt: prompt};
             content = data.content;
             imagePrompt = data.imagePrompt;
-        } catch (e) {
+        } catch {
             content = textResponse.text || ""
         }
 
@@ -93,17 +102,37 @@ export const generatePost = async (req: AuthRequest, res: Response): Promise<voi
                             }
                         }
                     )
-                    const geenerationId = leoResponse.data.generate.generationId;
-                    const tempUrl = await
-                }
-            } catch (error) {
 
+                    const generationId = leoResponse.data.generate.generationId;
+                    const tempUrl = await pollLeonardoJob(generationId, leonardoKey);
+
+                    // Upload to Cloudinary for persistence
+                    const uploadResult = await cloudinary.uploader.upload(tempUrl, {
+                        folder: "ai-generations",
+                    });
+                    mediaUrl = uploadResult.secure_url;
+                }
+            } catch (err: unknown) {
+                const error = err as { response?: { data?: unknown }; message?: string };
+                console.error("image generation failed:", error.response?.data || error.message);
             }
         }
             
+         // Save generation to DB
+          const generation = await Generation.create({
+            user: req.user!._id,
+            prompt,
+            content,
+            mediaUrl,
+            mediaType: mediaUrl ? "image" : undefined,
+            tone
+          })
 
-    } catch  (error) {
-
+         res.json(generation)
+         
+    } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : "server error";
+        res.status(500).json({ message: errorMessage });
     }  
 }
 
@@ -111,18 +140,74 @@ export const generatePost = async (req: AuthRequest, res: Response): Promise<voi
 // Get generations
 // GET /api/posts/generations
 export const getGenerations = async (req: AuthRequest, res: Response): Promise<void> => {
-
+    try {
+        const generations = await Generation.find({user: req.user!._id}).sort({createdAt: -1})
+        res.json(generations)
+     } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : "Server error";
+        res.status(500).json({ message: errorMessage });
+     }   
 }
 
 
 // Get posts
 // GET /api/posts
 export const getPosts = async (req: AuthRequest, res: Response): Promise<void> => {
-
+    try {
+        const posts = await Post.find({user: req.user!._id})
+        res.json(posts)
+    } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : "Server error";
+        res.status(500).json({ message: errorMessage });
+    }    
 }
+
 
 // Schedule post
 // POST /api/posts
 export const schedulePost = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+        const { content, platforms, scheduledFor, status } = req.body;
 
-}
+        // Parse platforms if it comes as a stringified array from FormData
+        let parsedPlatforms = platforms;
+        if(typeof platforms === "string"){
+            try {
+                parsedPlatforms = JSON.parse(platforms)
+            } catch {
+                parsedPlatforms = platforms.split(",");
+            }
+        }
+
+        let mediaUrl: string | undefined = req.body.mediaUrl;
+        let mediaType: "image" | "video" | undefined = req.body.mediaType;
+
+        if(req.file){
+            const result = await new Promise<{ secure_url: string; resource_type: string }>((resolve, reject)=>{
+                const stream = cloudinary.uploader.upload_stream({resource_type: "auto", folder: "social-scheduler"}, (error, result)=>{
+                    if(error) reject(error);
+                    else if (result) resolve({ secure_url: result.secure_url, resource_type: result.resource_type });
+                    else reject(new Error("Cloudinary upload returned no result."));
+                });
+                stream.end(req.file!.buffer);
+            });
+            mediaUrl = result.secure_url
+            mediaType = result.resource_type === "video" ? "video" : "image";
+        }
+
+        const post = await Post.create({
+            user: req.user!._id,
+            content,
+            platforms: parsedPlatforms,
+            mediaUrl,
+            mediaType,
+            scheduledFor,
+            status,
+        })    
+        res.status(201).json(post)
+
+    }catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : "Server error";
+        res.status(500).json({ message: errorMessage });
+    }
+}    
