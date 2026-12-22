@@ -1,6 +1,33 @@
 import { Response } from "express";
 import { AuthRequest } from "../middlewares/authMiddleware.js";
 import { GoogleGenAI } from "@google/genai";
+import axios from "axios";
+
+
+// Helper to poll Leonardo.ai
+const pollLeonardoJob = async (generationId: string, apiKey: string): Promise<string> => {
+    const maxRetries = 20;
+    const delay = 5000;
+
+    for(let i; i < maxRetries; i++){
+        try {
+            const response = await axios.get(`https://cloud.leonardo.ai/api/rest/v2/generations/${generationId}`, {headers: {accept: "application/json",authorization: `Bearer ${apiKey}`}})
+
+            const generation = response.data.generations_by_pk;
+            if(generation.status === "COMPLETE"){
+             if(generation.generated_images && generation.generated_images.length > 0) {
+                return generation.generated_images[0].url;
+             }
+             throw new Error ("Generation complete but no images found.")
+            }
+            if(generation.status === "FAILED") {
+             throw new Error ("Leonardo.ai generation failed.")
+            }
+        } catch (err: any) {
+            console.error("Polling error:", err?.response?.data || err.message );
+        }
+    }
+}
 
 // Generate post
 // POST /api/posts/generate
@@ -8,13 +35,13 @@ export const generatePost = async (req: AuthRequest, res: Response): Promise<voi
     try {
         const { prompt, tone, generateImage } = req.body;
 
-        const apikey = process.env. GEMINI_API_KEY;
-        if(!apikey){
+        const apiKey = process.env. GEMINI_API_KEY;
+        if(!apiKey){
             res. status(400) .json({message: "Gemini API Key is missing.Please add it to your server/.env file." });
             return;
         }
 
-        const ai = new GoogleGenAI({apikey});
+        const ai = new GoogleGenAI({apiKey});
 
         // Generate Text
         const textResponse = await ai.models. generateContent({
@@ -28,6 +55,53 @@ export const generatePost = async (req: AuthRequest, res: Response): Promise<voi
 
         let content = "";
         let imagePrompt = prompt;
+
+        try {
+            const rawText = textResponse.text || "";
+            const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+            const data = jsonMatch ? JSON.parse(jsonMatch[0]) : {content: rawText, imagePrompt: prompt};
+            content = data.content;
+            imagePrompt = data.imagePrompt;
+        } catch (e) {
+            content = textResponse.text || ""
+        }
+
+        let mediaUrl = "";
+        if (generateImage) {
+            try {
+                const leonardoKey = process.env.LEONARDO_API_KEY;
+                if(leonardoKey){
+                    // Use Leonardo.ai for image generation
+                    const leoResponse = await axios.post(
+                        "https://cloud.leonardo.ai/api/rest/v2/generations",
+                        {
+                            "public" : false,
+                            "model": "gpt-image-2",
+                            "parameters": {
+                                "quality": "lOW",
+                                "prompt": imagePrompt,
+                                "quantity": 1,
+                                "width": 1024,
+                                "height": 1024,
+                                "prompt_enhance": "OFF"
+                            }
+                        },{
+                            headers: {
+                                accept: "application/json",
+                                authorization: `Bearer ${leonardoKey}`,
+                                "content-type": "application/json"
+                            }
+                        }
+                    )
+                    const geenerationId = leoResponse.data.generate.generationId;
+                    const tempUrl = await
+                }
+            } catch (error) {
+
+            }
+        }
+            
+
     } catch  (error) {
 
     }  
