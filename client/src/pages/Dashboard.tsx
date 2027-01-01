@@ -1,7 +1,7 @@
 import { ActivityIcon, CheckCircleIcon, ClockIcon, SendIcon, Share2Icon, TrendingUpIcon } from "lucide-react"
 import { useEffect, useState } from "react"
+import api from "../api/axios.ts"
 /*import { data } from "react-router-dom"*/
-import { dummyAccountsData, dummyActivityData, dummyPostsData } from "../assets/assets"
 
 
 const Dashboard = () => {
@@ -12,7 +12,8 @@ const Dashboard = () => {
   useEffect (()=>{
     const fetchDashboardData = async () => {
       try {
-        const [postsRes, accountsRes, activityRes] = [{data: dummyPostsData}, {data: dummyAccountsData}, {data: dummyActivityData}]
+        const [postsRes, accountsRes, activityRes] = await Promise.all([api.get("/api/post"), api.get("/api/account"), api.get("/api/activity")])
+
         const posts = postsRes.data;
         setStats({
           scheduled: posts.filter((p: any) => p.status === 'scheduled').length,
