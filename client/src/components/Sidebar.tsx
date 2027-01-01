@@ -1,17 +1,12 @@
 import { CalendarDaysIcon, LayoutDashboardIcon, LogOutIcon, UserIcon, Wand2Icon, XIcon } from "lucide-react"
-import { NavLink, useLocation, useNavigate } from "react-router-dom"
-
+import { NavLink, useLocation, /*useNavigate*/ } from "react-router-dom"
+import { useAuth } from "../context/AuthContext.tsx"
 
 const Sidebar = ({isOpen, setIsOpen} : {isOpen: boolean, setIsOpen: (val: boolean) => void}) => {
 
-    const navigate = useNavigate();
+    //const navigate = useNavigate();
     
-    const {logout, user} = {
-        logout: ()=> {
-            navigate("/");
-        },
-        user:{name: "John Doe", email: "johndoe@example.com"}
-    }
+    const {logout, user} = useAuth()
 
     const location = useLocation();
 
