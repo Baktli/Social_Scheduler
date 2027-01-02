@@ -4,6 +4,7 @@ import { Account } from "../models/Account.js";
 import zernio from "../config/zernio.js";
 import { ActivityLog } from "../models/ActivityLog.js";
 
+
 export const initScheduler = ()=>{
     cron.schedule("* * * * *", async ()=>{
         try {
